@@ -504,23 +504,7 @@ class MACEPotentialImpl(MLPotentialImpl):
                 distance[modify_mask] = new_distance
                 return distance
 
-            def get_shifted_distances(self, shifting_style, distance, edge_modify_mask, lambda_value, cutoff, eps):
 
-                distance_to_cutoff = torch.clamp(cutoff - distance, min=0) + eps
-
-                # Lambda per edge type
-                lambda_masked = torch.zeros_like(distance, dtype=distance.dtype)
-
-                lambda_masked = torch.where(edge_modify_mask == 1, lambda_value, lambda_masked)
-                lambda_masked = torch.where(edge_modify_mask == 2, 1.0 - lambda_value, lambda_masked)
-                lambda_masked = torch.where(edge_modify_mask == 3, 1.0,          lambda_masked)
-
-                delta = distance_to_cutoff * lambda_masked
-
-                distance = distance.clone()
-                distance[edge_modify_mask > 0] = distance[edge_modify_mask > 0] + delta[edge_modify_mask > 0]
-
-                return distance
 
 
             def get_shifted_distances(self, 
