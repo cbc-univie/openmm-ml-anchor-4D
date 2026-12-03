@@ -410,10 +410,7 @@ class MACEPotentialImpl(MLPotentialImpl):
             # NOTE put shifting functions here
             #############################################################################################
 
-
-
-
-
+           
 
             def _shift_linear_to_cutoff(
                 self, 
@@ -438,11 +435,18 @@ class MACEPotentialImpl(MLPotentialImpl):
                         torch.Tensor: The shifted distances.
                 """
 
+
+
                 distance_to_cutoff = torch.clamp(cutoff - distance, min=0) + eps
                 out = distance.clone()
 
                 # Boolean mask for modification
                 modify_mask = (edge_modify_mask > 0)
+                # NOTE: this can be added for debugging purposes
+                # print(f'Unique values in edge_modify_mask: {torch.unique(edge_modify_mask)}')
+                # print(f'Edges per unique value in edge_modify_mask:')
+                # for v in torch.unique(edge_modify_mask):
+                #     print(f'Value {v.item()}: {(edge_modify_mask == v).sum().item()} edges')
 
                 # Build lambda mask
                 lambda_masked = torch.zeros_like(distance, dtype=distance.dtype)
@@ -451,7 +455,8 @@ class MACEPotentialImpl(MLPotentialImpl):
                 lambda_masked[edge_modify_mask == 2] = 1.0 - lambda_value
                 lambda_masked[edge_modify_mask == 3] = 1.0
 
-                # Debug print
+                
+                # NOTE: this can be added for debugging purposes
                 # print(f"Print values for debugging _shift_linear_to_cutoff for lambda_value {lambda_value}:")
                 # print("Unique values in lambda_masked:", torch.unique(lambda_masked))
                 # for v in torch.unique(lambda_masked):
@@ -471,6 +476,7 @@ class MACEPotentialImpl(MLPotentialImpl):
 
 
 
+
             def get_shifted_distances(self, 
                                       shifting_style: str, 
                                       distance: torch.Tensor, 
@@ -480,10 +486,12 @@ class MACEPotentialImpl(MLPotentialImpl):
                                       eps: float
                                       ):
 
-                if shifting_style == "linear_to_cutoff":
+                if shifting_style == 'linear_to_cutoff':
                     return self._shift_linear_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
                 else:
-                    raise ValueError(f"Currently, only 'linear_to_cutoff' shifting style is implemented. Got '{shifting_style}'.")
+                    raise ValueError(f"Unsupported shifting style: {shifting_style}. Supported styles are 'linear_to_cutoff'.")
+                
+               
 
 
             def get_epsilon(self) -> float:
@@ -513,26 +521,33 @@ class MACEPotentialImpl(MLPotentialImpl):
                         0 indicating no modification,
                         1 indicating modification for solute to decouple,
                         2 indicating modification for solute to couple,
-                        3 indicating permanent decoupling of solute1 and solute2.
+                        3 indicating permanent decoupling of solute1 and solute2 or helper particles.
                 """
                 sender = edge_index[0]  # Indices of sender atoms
                 receiver = edge_index[1]  # Indices of receiver atoms
 
-             
-                # Set mask to 0 for edges between atoms of the same group
-                # else set to sum of groups (non-zero)
-                # sum = 1 -> solute to decouple
-                # sum = 2 -> solute to couple
-                # sum = 3 -> solute1 to solute2 -> always modify
+
+                
+                ######################################
+                # NOTE: new!!!
+                # ####################################
+                # added helper particles to the sum = 3 option
+                # atom_groups: 0 = solvent, 1 = ligand1, 2 = ligand2, 3 = helper
                 mask = torch.where(
-                    atom_groups[sender] == atom_groups[receiver],
-                    torch.zeros_like(atom_groups[sender]),
-                    atom_groups[sender] + atom_groups[receiver],
+                    (atom_groups[sender] == 3) | (atom_groups[receiver] == 3),
+                    torch.full_like(atom_groups[sender], 3),
+                    torch.where(
+                        atom_groups[sender] == atom_groups[receiver],
+                        torch.zeros_like(atom_groups[sender]),
+                        atom_groups[sender] + atom_groups[receiver],
+                    )
                 ).squeeze(-1).to(torch.int64)
 
-                print("Unique values in edge modify mask:", torch.unique(mask))
-                print("Edge modify mask statistics:")
-
+                # NOTE: this can be added for debugging purposes
+                # print("Unique values in edge modify mask:", torch.unique(mask))
+                # print("Edge modify mask statistics:")
+                # for value in torch.tensor([0, 1, 2, 3, 4, 5]): #torch.unique(mask):
+                #     print(f"Mask value {value.item()}: {(mask == value).sum().item()} edges")
                 return mask  # [n_pairs] \in {0,1}
 
             from typing import Tuple
@@ -571,9 +586,17 @@ class MACEPotentialImpl(MLPotentialImpl):
                 if normalize: # NOTE: test if this has an effect when set to True
                     vectors = vectors / (distance + eps)
 
-
+                
+                #  Apply modification only to edges where edge_modify_mask is 1
+                # if lambda_value != 0 and torch.any(edge_modify_mask):
                 if torch.any(edge_modify_mask):
+                    # Filter edges to modify based on the mask
+                    # modify_mask = (
+                    #     edge_modify_mask != 0
+                    # )  # [n_edges] - boolean-like tensor
+                    # # FIXME: make sure that 0 and 1 have the right values?
 
+                    # NOTE shift distances here
                     distance = self.get_shifted_distances(
                         shifting_style, 
                         distance, 
@@ -585,7 +608,7 @@ class MACEPotentialImpl(MLPotentialImpl):
 
                 # # Apply cutoff to mask out long edges
                 valid_mask = distance.squeeze(-1) <= cutoff  # [n_edges]
-                
+                # Use the mask to filter `index` and `target`
                 filtered_lengths = distance[valid_mask] 
                 filtered_vectors = vectors[valid_mask]
                 filtered_edge_index = edge_index[:, valid_mask]
