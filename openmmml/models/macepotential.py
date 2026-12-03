@@ -410,31 +410,7 @@ class MACEPotentialImpl(MLPotentialImpl):
             # NOTE put shifting functions here
             #############################################################################################
 
-
-            def _shift_linear(self, 
-                              distance: torch.Tensor, 
-                              modify_mask: torch.Tensor, 
-                              lambda_value: float, 
-                              cutoff: float, 
-                              eps: float,
-                              ) -> torch.Tensor:
-                delta = lambda_value * cutoff
-                distance = distance.clone()
-                distance[modify_mask] = distance[modify_mask] + delta
-                return distance
-
-            # def _shift_linear_to_cutoff(self, 
-            #                   distance: torch.Tensor, 
-            #                   modify_mask: torch.Tensor, 
-            #                   lambda_value: float, 
-            #                   cutoff: float, 
-            #                   eps: float,
-            #                   ) -> torch.Tensor:
-            #     distance_to_cutoff = torch.clamp(cutoff - distance, min=0) + eps
-            #     delta = distance_to_cutoff * lambda_value
-            #     distance = distance.clone()
-            #     distance[modify_mask] = distance[modify_mask] + delta[modify_mask]
-            #     return distance
+           
 
             def _shift_linear_to_cutoff(
                 self, 
@@ -444,16 +420,33 @@ class MACEPotentialImpl(MLPotentialImpl):
                 cutoff: float, 
                 eps: float,
             ) -> torch.Tensor:
+                """
+                    Shift distances linearly towards the cutoff based on the edge_modify_mask and lambda_value.
+
+                    Args:
+                        distance (torch.Tensor): The original distances between atom pairs.
+                        edge_modify_mask (torch.Tensor): A mask indicating which edges to modify 
+                            (0: no modification, 1: gradually modify for decoupling, 2: gradually modify for coupling, 3 : always decouple).
+                        lambda_value (float): The current lambda value in the alchemical transformation, between 0 and 1.
+                        cutoff (float): The cutoff distance for the interactions.
+                        eps (float): A small value to ensure d_ij > r_cutoff for full decoupling 
+
+                    Returns:
+                        torch.Tensor: The shifted distances.
+                """
+
+
 
                 distance_to_cutoff = torch.clamp(cutoff - distance, min=0) + eps
                 out = distance.clone()
 
                 # Boolean mask for modification
                 modify_mask = (edge_modify_mask > 0)
-                print(f'Unique values in edge_modify_mask: {torch.unique(edge_modify_mask)}')
-                print(f'Edges per unique value in edge_modify_mask:')
-                for v in torch.unique(edge_modify_mask):
-                    print(f'Value {v.item()}: {(edge_modify_mask == v).sum().item()} edges')
+                # NOTE: this can be added for debugging purposes
+                # print(f'Unique values in edge_modify_mask: {torch.unique(edge_modify_mask)}')
+                # print(f'Edges per unique value in edge_modify_mask:')
+                # for v in torch.unique(edge_modify_mask):
+                #     print(f'Value {v.item()}: {(edge_modify_mask == v).sum().item()} edges')
 
                 # Build lambda mask
                 lambda_masked = torch.zeros_like(distance, dtype=distance.dtype)
@@ -462,11 +455,12 @@ class MACEPotentialImpl(MLPotentialImpl):
                 lambda_masked[edge_modify_mask == 2] = 1.0 - lambda_value
                 lambda_masked[edge_modify_mask == 3] = 1.0
 
-                # Debug print
-                print(f"Print values for debugging _shift_linear_to_cutoff for lambda_value {lambda_value}:")
-                print("Unique values in lambda_masked:", torch.unique(lambda_masked))
-                for v in torch.unique(lambda_masked):
-                    print(f"Value {v.item()}: {(lambda_masked == v).sum().item()} edges")
+                
+                # NOTE: this can be added for debugging purposes
+                # print(f"Print values for debugging _shift_linear_to_cutoff for lambda_value {lambda_value}:")
+                # print("Unique values in lambda_masked:", torch.unique(lambda_masked))
+                # for v in torch.unique(lambda_masked):
+                #     print(f"Value {v.item()}: {(lambda_masked == v).sum().item()} edges")
 
                 # compute shift
                 delta = distance_to_cutoff * lambda_masked
@@ -480,34 +474,6 @@ class MACEPotentialImpl(MLPotentialImpl):
 
 
 
-            def _shift_4d(self, 
-                              distance: torch.Tensor, 
-                              modify_mask: torch.Tensor, 
-                              lambda_value: float, 
-                              cutoff: float, 
-                              eps: float,
-                              ) -> torch.Tensor:
-                delta = (lambda_value * cutoff) ** 2
-                distance = distance.clone()
-                distance[modify_mask] = torch.sqrt(distance[modify_mask] ** 2 + delta)
-                return distance
-
-            def _shift_4d_to_cutoff(self, 
-                              distance: torch.Tensor, 
-                              modify_mask: torch.Tensor, 
-                              lambda_value: float, 
-                              cutoff: float, 
-                              eps: float,
-                              ) -> torch.Tensor:
-                d_squared = distance[modify_mask] ** 2
-                cutoff_squared = cutoff ** 2
-                distance_to_cutoff = torch.clamp(cutoff_squared - d_squared, min=0.0) + eps
-                delta = distance_to_cutoff * lambda_value
-                new_distance = torch.sqrt(d_squared + delta)
-                distance = distance.clone()
-                distance[modify_mask] = new_distance
-                return distance
-
 
 
 
@@ -519,16 +485,9 @@ class MACEPotentialImpl(MLPotentialImpl):
                                       cutoff: float, 
                                       eps: float
                                       ):
-                if shifting_style == "linear":
-                    return self._shift_linear(distance, edge_modify_mask, lambda_value, cutoff, eps)
-                elif shifting_style == "linear_to_cutoff":
-                    return self._shift_linear_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
-                elif shifting_style == "4D":
-                    return self._shift_4d(distance, edge_modify_mask, lambda_value, cutoff, eps)
-                elif shifting_style == "4D_to_cutoff":
-                    return self._shift_4d_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
-                else:
-                    raise ValueError(f"Unknown shifting style: {shifting_style}")
+                
+                return self._shift_linear_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
+               
 
 
             def get_epsilon(self) -> float:
@@ -554,7 +513,11 @@ class MACEPotentialImpl(MLPotentialImpl):
                     edge_index (torch.Tensor): Tensor of shape [2, n_edges] representing edges (atom pairs).
 
                 Returns:
-                    torch.Tensor: A mask of shape [n_edges], with 1 indicating modification and 0 otherwise.
+                    torch.Tensor: A mask of shape [n_edges], with 
+                        0 indicating no modification,
+                        1 indicating modification for solute to decouple,
+                        2 indicating modification for solute to couple,
+                        3 indicating permanent decoupling of solute1 and solute2 or helper particles.
                 """
                 sender = edge_index[0]  # Indices of sender atoms
                 receiver = edge_index[1]  # Indices of receiver atoms
