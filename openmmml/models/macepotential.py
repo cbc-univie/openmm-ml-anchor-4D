@@ -485,8 +485,12 @@ class MACEPotentialImpl(MLPotentialImpl):
                                       cutoff: float, 
                                       eps: float
                                       ):
+
+                if shifting_style == 'linear_to_cutoff':
+                    return self._shift_linear_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
+                else:
+                    raise ValueError(f"Unsupported shifting style: {shifting_style}. Supported styles are 'linear_to_cutoff'.")
                 
-                return self._shift_linear_to_cutoff(distance, edge_modify_mask, lambda_value, cutoff, eps)
                
 
 
